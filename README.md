@@ -1,35 +1,201 @@
-# v0-patient-doctor-admin
+# MediQueue
 
-This is a [Next.js](https://nextjs.org) project bootstrapped with [v0](https://v0.app).
+[![Next.js](https://img.shields.io/badge/Next.js-App%20Router-black?logo=next.js)](https://nextjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-38B2AC?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
+[![Vercel](https://img.shields.io/badge/Deploy-Vercel-000000?logo=vercel)](https://vercel.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-## Built with v0
+**MediQueue** is a full-stack smart clinic and hospital queue management web application built with **Next.js (App Router)** and **TypeScript**. It streamlines patient check-ins, live token tracking, and doctor consultation workflows—reducing physical waiting-room congestion and administrative overhead through dedicated role-based portals and passwordless OTP authentication.
 
-This repository is linked to a [v0](https://v0.app) project. You can continue developing by visiting the link below -- start new chats to make changes, and v0 will push commits directly to this repo. Every merge to `main` will automatically deploy.
+---
 
-[Continue working on v0 →](https://v0.app/chat/projects/prj_UgVRxiPf2GDF5G9h2ljlDofEDkkL)
+## 🔗 Repository
 
-## Getting Started
+- **GitHub:** [https://github.com/yugp6488-commits/mediqueue](https://github.com/yugp6488-commits/mediqueue)
 
-First, run the development server:
+---
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
+## ✨ Key Features
+
+### 👤 Patient Portal
+- **Passwordless OTP Sign-In:** Fast, secure authentication using One-Time Passcodes (OTP).
+- **Token & Appointment Booking:** Join a doctor or department queue remotely or upon arrival at the clinic.
+- **Live Queue Tracking:** Monitor real-time token status, current queue position, and dynamic estimated wait times.
+- **Visit History:** View active queue tokens and past consultation records.
+
+### 🩺 Doctor Portal
+- **Real-Time Consultation Queue:** View ordered patient queues with live status indicators (`waiting`, `in-consultation`, `completed`, `skipped`).
+- **One-Click Queue Progression:** Call the next patient, mark consultations complete, or prioritize urgent cases seamlessly.
+- **Availability Controls:** Toggle active consultation availability and manage daily patient flow.
+
+### 🏥 Reception & Administrative Workflows
+- **Walk-In Registration:** Issue instant queue tokens for walk-in or priority patients.
+- **Centralized Queue Oversight:** Monitor queue load across doctors and departments to balance wait times.
+- **Role-Based Route Protection:** Middleware-enforced access control (`middleware.ts`) separating public, patient, doctor, and staff portals.
+
+---
+
+## 🛠️ Tech Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| **Framework** | Next.js (App Router), React, TypeScript |
+| **Styling & UI** | Tailwind CSS, Responsive Component Architecture |
+| **Backend API** | Next.js Route Handlers (`app/api/*`) & Repository Layer |
+| **Database** | Document / Collection-Based NoSQL Database |
+| **Authentication** | Time-Bound OTP Verification & HTTP-Only Session Cookies (`middleware.ts`) |
+| **Deployment** | Vercel (`vercel.json`) |
+
+---
+
+## 🗺️ Portal & API Routes Overview
+
+| Route | Access | Purpose |
+| :--- | :--- | :--- |
+| `/` | Public | Landing page, clinic overview, and sign-in entry point |
+| `/patient` | Patient | Token booking, active queue tracker, and consultation history |
+| `/doctor` | Doctor | Live patient queue controls, consultation status, and availability |
+| `/api/*` | Server | REST route handlers for OTP auth, token lifecycle, and portal data |
+
+---
+
+## 📁 Project Structure
+
+```text
+mediqueue/
+├── app/                      # Next.js App Router pages, layouts, and API routes
+│   ├── api/                  # Backend REST route handlers (auth/OTP, queue, portals)
+│   ├── doctor/               # Doctor dashboard & live consultation management
+│   ├── patient/              # Patient booking & live token status portal
+│   ├── layout.tsx            # Root application layout and global providers
+│   └── page.tsx              # Landing page & portal entry point
+├── lib/                      # Database connection, repository layer, auth & helpers
+├── scripts/                  # Database seeding, indexing, and maintenance scripts
+├── types/                    # Shared TypeScript interfaces and domain models
+├── middleware.ts             # Role-based route protection & session validation
+├── .env.example              # Template for local environment variables
+├── .env.production           # Production environment configuration template
+├── vercel.json               # Vercel routing, build, and deployment settings
+├── LICENSE                   # MIT License
+└── package.json              # Project dependencies and scripts
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+---
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 🚀 Getting Started
 
-## Learn More
+### 1. Prerequisites
+- **Node.js** `v18.18+` (`v20+ LTS` recommended)
+- **npm** (or `pnpm` / `yarn`)
+- Configured database connection URI and OTP delivery credentials
 
-To learn more, take a look at the following resources:
+### 2. Clone the Repository
+```bash
+git clone https://github.com/yugp6488-commits/mediqueue.git
+cd mediqueue
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-- [v0 Documentation](https://v0.app/docs) - learn about v0 and how to use it.
+### 3. Install Dependencies
+```bash
+npm install
+```
 
-<a href="https://v0.app/chat/api/kiro/clone/yugp6488-commits/v0-patient-doctor-admin" alt="Open in Kiro"><img src="https://pdgvvgmkdvyeydso.public.blob.vercel-storage.com/open%20in%20kiro.svg?sanitize=true" /></a>
+### 4. Configure Environment Variables
+Create a `.env.local` file from the provided template and fill in your credentials:
+```bash
+cp .env.example .env.local
+```
+
+### 5. Start the Development Server
+```bash
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000) in your browser to launch **MediQueue**.
+
+---
+
+## 📜 Available Scripts
+
+| Command | Description |
+| :--- | :--- |
+| `npm run dev` | Starts the Next.js development server with hot reload |
+| `npm run build` | Compiles an optimized production build |
+| `npm run start` | Starts the production server locally |
+| `npm run lint` | Runs ESLint checks across TypeScript and React files |
+
+---
+
+## 🔄 Core Workflow
+
+1. **Authentication:** Users sign in with their email or phone number and verify their identity using a time-bound OTP.
+2. **Role Routing:** `middleware.ts` validates the active session and directs users to the appropriate Patient, Doctor, or Staff portal.
+3. **Token Generation:** Booking a slot or registering a walk-in assigns a sequential or priority queue token scoped to the selected doctor or department.
+4. **Live Queue Progression:** As doctors call and complete tokens from the Doctor Portal, patient queue positions and estimated wait times update automatically.
+
+---
+
+## ☁️ Deployment
+
+MediQueue is pre-configured for deployment on **Vercel** via `vercel.json`:
+
+1. Push the repository to GitHub (`https://github.com/yugp6488-commits/mediqueue`).
+2. Import the repository into the [Vercel Dashboard](https://vercel.com/dashboard).
+3. Add all required environment variables from `.env.example` / `.env.production` under **Project Settings → Environment Variables**.
+4. Click **Deploy** to build and publish the application.
+
+---
+
+## 🤝 Contributing
+
+Contributions are welcome! Follow these steps to contribute:
+
+1. Fork the repository.
+2. Create a feature branch:
+   ```bash
+   git checkout -b feature/your-feature-name
+   ```
+3. Commit your changes:
+   ```bash
+   git commit -m "feat: add your feature description"
+   ```
+4. Push to your branch and open a Pull Request:
+   ```bash
+   git push origin feature/your-feature-name
+   ```
+
+---
+
+## 📄 License
+
+This project is licensed under the **MIT License**.
+
+<details>
+<summary>View full MIT License text</summary>
+
+```text
+MIT License
+
+Copyright (c) 2026 yugp6488-commits
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+</details>
