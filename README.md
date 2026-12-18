@@ -7,10 +7,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 **MediQueue** is a full-stack smart clinic and hospital queue management web application built with **Next.js (App Router)** and **TypeScript**. It streamlines patient check-ins, live token tracking, and doctor consultation workflows—reducing physical waiting-room congestion and administrative overhead through dedicated role-based portals and passwordless OTP authentication.
-   
+
 ---
-
-
 
 ## ✨ Key Features
 
@@ -39,7 +37,7 @@
 | **Framework** | Next.js (App Router), React, TypeScript |
 | **Styling & UI** | Tailwind CSS, Responsive Component Architecture |
 | **Backend API** | Next.js Route Handlers (`app/api/*`) & Repository Layer |
-| **Database** | Document / Collection-Based NoSQL Database |
+| **Database** | Document / Collection-Based NoSQL Database (MongoDB) |
 | **Authentication** | Time-Bound OTP Verification & HTTP-Only Session Cookies (`middleware.ts`) |
 | **Deployment** | Vercel (`vercel.json`) |
 
@@ -53,6 +51,89 @@
 | `/patient` | Patient | Token booking, active queue tracker, and consultation history |
 | `/doctor` | Doctor | Live patient queue controls, consultation status, and availability |
 | `/api/*` | Server | REST route handlers for OTP auth, token lifecycle, and portal data |
+
+---
+
+## 🏗️ Architecture
+
+The diagram below shows how the portals, API layer, persistence, and identity/triage modules connect.
+
+```mermaid
+flowchart TD
+
+subgraph group_portals["User Portals"]
+  node_patient["Patient Portal<br/>[page.tsx]"]
+  node_checkin["Patient Check-in<br/>[entry-form.tsx]"]
+  node_queueview["Queue Status<br/>[status.tsx]"]
+  node_history["Visit History<br/>[history.tsx]"]
+  node_report["AI Report<br/>[ai-report.tsx]"]
+  node_doctor["Doctor Portal<br/>[page.tsx]"]
+  node_admin["Staff Oversight<br/>[page.tsx]"]
+end
+
+subgraph group_api["Hospital API"]
+  node_hospitalclient["Hospital API Client<br/>[hospital.ts]"]
+  node_hospitalroutes["Hospital Route Handlers"]
+end
+
+subgraph group_data["Persistence"]
+  node_repository["Hospital Repository<br/>[repository.ts]"]
+  node_mongodbclient["MongoDB Connection<br/>[mongodb.ts]"]
+end
+
+subgraph group_identity["Identity and Triage"]
+  node_middleware["Role Protection<br/>[middleware.ts]"]
+  node_auth["OTP Authentication<br/>[page.tsx]"]
+  node_triage["Triage Analysis<br/>[route.ts]"]
+  node_analysis["Report Analysis<br/>[route.ts]"]
+end
+
+node_mongodb[("MongoDB")]
+node_patientactor(("Patient"))
+node_doctoractor(("Doctor"))
+node_staffactor(("Staff"))
+
+node_patientactor -->|"uses"| node_patient
+node_patient -->|"renders"| node_checkin
+node_patient -->|"renders"| node_queueview
+node_patient -->|"renders"| node_history
+node_patient -->|"renders"| node_report
+node_checkin -->|"requests departments and check-in"| node_hospitalclient
+node_queueview -->|"requests queue status"| node_hospitalclient
+node_history -->|"requests visit records"| node_hospitalclient
+node_report -.->|"analyzes report"| node_analysis
+node_checkin -.->|"submits assessment"| node_triage
+node_doctoractor -->|"uses"| node_doctor
+node_doctor -->|"fetches dashboard and updates visits"| node_hospitalclient
+node_staffactor -->|"uses"| node_admin
+node_admin -->|"requests staff data"| node_hospitalclient
+node_hospitalclient -->|"sends HTTP requests"| node_hospitalroutes
+node_hospitalroutes -->|"delegates data operations"| node_repository
+node_repository -->|"gets database connection"| node_mongodbclient
+node_mongodbclient -.->|"connects"| node_mongodb
+node_auth -.->|"establishes session for"| node_middleware
+node_middleware -->|"protects role routes"| node_patient
+node_middleware -->|"protects role routes"| node_doctor
+node_middleware -->|"protects staff routes"| node_admin
+
+classDef toneBlue fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554
+classDef toneAmber fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#78350f
+classDef toneMint fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d
+classDef toneRose fill:#ffe4e6,stroke:#e11d48,stroke-width:1.5px,color:#881337
+classDef toneIndigo fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px,color:#312e81
+class node_patient,node_checkin,node_queueview,node_history,node_report,node_doctor,node_admin toneBlue
+class node_hospitalclient,node_hospitalroutes,node_mongodb toneAmber
+class node_repository,node_mongodbclient toneMint
+class node_middleware,node_auth,node_triage,node_analysis toneRose
+class node_patientactor,node_doctoractor,node_staffactor toneIndigo
+```
+
+**Layers at a glance**
+
+- **User Portals:** Patient, Doctor, and Staff UIs. The patient portal composes check-in, queue status, visit history, and AI report components.
+- **Hospital API:** A single client (`lib/api/hospital.ts`) that all portals use to call the Next.js route handlers under `app/api/hospital`.
+- **Persistence:** Route handlers delegate to a repository layer (`repository.ts`), which obtains its connection from `mongodb.ts`.
+- **Identity & Triage:** OTP authentication establishes the session; `middleware.ts` enforces role-based access. Triage and report analysis run as separate API routes (`/api/triage-analysis`, `/api/analyze-report`).
 
 ---
 
