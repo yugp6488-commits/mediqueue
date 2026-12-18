@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
 **MediQueue** is a full-stack smart clinic and hospital queue management web application built with **Next.js (App Router)** and **TypeScript**. It streamlines patient check-ins, live token tracking, and doctor consultation workflows—reducing physical waiting-room congestion and administrative overhead through dedicated role-based portals and passwordless OTP authentication.
-
+   
 ---
 
 ## 🔗 Repository
