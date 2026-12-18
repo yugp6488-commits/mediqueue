@@ -10,11 +10,7 @@
    
 ---
 
-## 🔗 Repository
 
-- **GitHub:** [https://github.com/yugp6488-commits/mediqueue](https://github.com/yugp6488-commits/mediqueue)
-
----
 
 ## ✨ Key Features
 
