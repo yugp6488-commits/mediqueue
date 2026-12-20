@@ -8,52 +8,93 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { AlertCircle, Mail, Loader2 } from 'lucide-react'
 
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/$/, '')
+
+async function parseJsonSafe(response: Response): Promise<Record<string, unknown>> {
+  const text = await response.text()
+  if (!text) return {}
+  try {
+    return JSON.parse(text) as Record<string, unknown>
+  } catch {
+    return { error: text }
+  }
+}
+
 export default function OTPLoginPage() {
   const [email, setEmail] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [otpSent, setOtpSent] = useState(false)
   const router = useRouter()
 
   const handleSendOTP = async (e: React.FormEvent) => {
     e.preventDefault()
+    const normalizedEmail = email.trim().toLowerCase()
+    if (!normalizedEmail) return
+
     setIsLoading(true)
     setError(null)
 
+    const controller = new AbortController()
+    const timeoutId = window.setTimeout(() => controller.abort(), 15000)
+
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/auth/send-otp`, {
+      const response = await fetch(`${API_BASE_URL}/api/auth/send-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim().toLowerCase() }),
+        body: JSON.stringify({ email: normalizedEmail }),
+        signal: controller.signal,
       })
 
+      const data = await parseJsonSafe(response)
+
       if (!response.ok) {
-        const data = await response.json()
-        throw new Error(data.error || 'Failed to send OTP')
+        const serverError =
+          typeof data.error === 'string'
+            ? data.error
+            : typeof data.message === 'string'
+              ? data.message
+              : 'Failed to send OTP'
+        throw new Error(serverError)
       }
 
-      const data = await response.json()
-      console.log('OTP request result:', data)
+      if (process.env.NODE_ENV === 'development') {
+        console.log('OTP request result:', data)
+      }
 
       if (data.email_sent === false) {
-        sessionStorage.setItem(
-          'otp_delivery_notice',
-          data.dev_hint || data.message || 'Email was not sent. Check server logs (dev) or mail settings.',
-        )
+        const notice =
+          (typeof data.dev_hint === 'string' && data.dev_hint) ||
+          (typeof data.message === 'string' && data.message) ||
+          'Email was not sent. Check server logs (dev) or mail settings.'
+        sessionStorage.setItem('otp_delivery_notice', notice)
       } else {
         sessionStorage.removeItem('otp_delivery_notice')
       }
 
-      // Redirect to verification page immediately
-      const emailParam = encodeURIComponent(email.trim().toLowerCase())
-      console.log('Redirecting to:', `/auth/otp-verify?email=${emailParam}`)
-      router.push(`/auth/otp-verify?email=${emailParam}`)
-      setOtpSent(true)
+      const emailParam = encodeURIComponent(normalizedEmail)
+      const targetUrl = `/auth/otp-verify?email=${emailParam}`
+
+      if (process.env.NODE_ENV === 'development') {
+        console.log('Redirecting to:', targetUrl)
+      }
+
+      router.push(targetUrl)
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to send OTP'
-      console.error('❌ Error sending OTP:', errorMsg)
+      const errorMsg =
+        err instanceof DOMException && err.name === 'AbortError'
+          ? 'Request timed out. Please try again.'
+          : err instanceof Error
+            ? err.message
+            : 'Failed to send OTP'
+
+      if (process.env.NODE_ENV === 'development') {
+        console.error('❌ Error sending OTP:', errorMsg)
+      }
+
       setError(errorMsg)
       setIsLoading(false)
+    } finally {
+      window.clearTimeout(timeoutId)
     }
   }
 
@@ -87,9 +128,12 @@ export default function OTPLoginPage() {
           <CardContent>
             <form onSubmit={handleSendOTP} className="space-y-6">
               {error && (
-                <div className="flex items-center gap-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+                <div
+                  role="alert"
+                  className="flex items-center gap-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+                >
                   <AlertCircle className="h-4 w-4 flex-shrink-0" />
-                  {error}
+                  <span>{error}</span>
                 </div>
               )}
 
@@ -98,6 +142,7 @@ export default function OTPLoginPage() {
                 <Input
                   id="email"
                   type="email"
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="your@email.com"
@@ -105,7 +150,7 @@ export default function OTPLoginPage() {
                   disabled={isLoading}
                 />
                 <p className="text-xs text-muted-foreground">
-                  We'll send you a 6-digit code to verify your identity
+                  We&apos;ll send you a 6-digit code to verify your identity
                 </p>
               </div>
 
@@ -129,7 +174,7 @@ export default function OTPLoginPage() {
                   <div className="w-full border-t border-border" />
                 </div>
                 <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-background px-2 text-muted-foreground">
+                  <span className="bg-card px-2 text-muted-foreground">
                     Or continue with
                   </span>
                 </div>
@@ -139,6 +184,7 @@ export default function OTPLoginPage() {
                 type="button"
                 variant="outline"
                 className="w-full"
+                disabled={isLoading}
                 onClick={() => router.push('/auth/login')}
               >
                 Email & Password
