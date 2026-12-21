@@ -2,7 +2,7 @@
 @import 'tw-animate-css';
 
 @custom-variant dark (&:is(.dark *));
-
+ 
 :root {
   --background: oklch(0.985 0.002 240);
   --foreground: oklch(0.2 0.02 240);
