@@ -12,7 +12,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               <Link href="/">
                 <ArrowLeft className="h-5 w-5" />
                 <span className="sr-only">Back to home</span>
-              </Link>
+              </Link>   
             </Button>
             <div className="flex items-center gap-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-urgency-moderate">
