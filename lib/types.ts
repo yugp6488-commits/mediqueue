@@ -1,5 +1,14 @@
 export type Severity = 'Low' | 'Moderate' | 'High'
 
+// Pehle inline tha (Patient.status). Same values, ab reusable hai.
+export type PatientStatus = 'waiting' | 'in_progress' | 'completed'
+
+export type DbOperation = 'INSERT' | 'UPDATE' | 'SELECT' | 'DELETE' | 'ALERT'
+
+// Runtime validation / dropdowns ke liye (types se sync rehte hain)
+export const SEVERITY_LEVELS: readonly Severity[] = ['Low', 'Moderate', 'High']
+export const PATIENT_STATUSES: readonly PatientStatus[] = ['waiting', 'in_progress', 'completed']
+
 export interface Department {
   id: string
   name: string
@@ -13,7 +22,8 @@ export interface Doctor {
   department_id: string
   is_available: boolean
   avatar_color: string
-  department?: Department
+  // joined relation: Supabase/SQL join me missing ho to null aa sakta hai
+  department?: Department | null
 }
 
 export interface Patient {
@@ -26,13 +36,13 @@ export interface Patient {
   doctor_id: string | null
   symptoms: string
   severity: Severity
-  status: 'waiting' | 'in_progress' | 'completed'
+  status: PatientStatus
   queue_number: number
   check_in_time: string
   created_at: string
   travel_distance_km?: number
-  department?: Department
-  doctor?: Doctor
+  department?: Department | null
+  doctor?: Doctor | null
 }
 
 export interface VisitHistory {
@@ -44,13 +54,13 @@ export interface VisitHistory {
   diagnosis: string | null
   prescriptions: string[] | null
   notes: string | null
-  doctor?: Doctor
-  department?: Department
+  doctor?: Doctor | null
+  department?: Department | null
 }
 
 export interface DbLog {
   id: string
-  operation: 'INSERT' | 'UPDATE' | 'SELECT' | 'DELETE' | 'ALERT'
+  operation: DbOperation
   table_name: string
   record_id: string | null
   details: string | null
@@ -74,3 +84,16 @@ export interface DoctorStats {
   seen_today: number
   in_queue: number
 }
+
+// ---- Naye helper types (sirf add kiye hain, purane code pe asar nahi) ----
+
+// Check-in form / INSERT payload: server-generated fields hata di
+export type NewPatient = Omit<
+  Patient,
+  'id' | 'queue_number' | 'check_in_time' | 'created_at' | 'department' | 'doctor'
+>
+
+// UPDATE payload
+export type PatientUpdate = Partial<NewPatient>
+
+export type NewVisitHistory = Omit<VisitHistory, 'id' | 'doctor' | 'department'>
