@@ -3,17 +3,39 @@ import type { Filter } from 'mongodb'
 import { getMongoDb } from '@/lib/mongodb'
 import { HOSPITAL_COLLECTIONS as C } from './collections'
 import { stripId, toApiJson } from './serialize'
-import type { Department, Doctor, Patient, Severity, VisitHistory } from '@/lib/types'
+import type {
+  DbLog,
+  Department,
+  DepartmentStats,
+  Doctor,
+  DoctorStats,
+  Patient,
+  Severity,
+  VisitHistory,
+} from '@/lib/types'
 
 type PatientStatus = Patient['status']
 type DbOp = 'INSERT' | 'UPDATE' | 'SELECT' | 'DELETE' | 'ALERT'
 
+const DB_OPS: readonly DbOp[] = ['INSERT', 'UPDATE', 'SELECT', 'DELETE', 'ALERT']
+
+// Queue-number counters ke liye (race-free). Collection naam yahin se change kar sakte ho.
+const COUNTERS_COLLECTION = 'hospital_counters'
+
+/**
+ * "Aaj" ki boundary. Default UTC hai (tumhari original logic jaisa).
+ * India me din subah 5:30 baje reset na ho, iske liye .env me
+ * HOSPITAL_TZ_OFFSET_MINUTES=330 set kar do.
+ */
+const TZ_OFFSET_MIN = Number(process.env.HOSPITAL_TZ_OFFSET_MINUTES ?? 0) || 0
+const DAY_MS = 24 * 60 * 60 * 1000
+
 function utcDayBounds(): { start: Date; end: Date; dayStr: string } {
-  const dayStr = new Date().toISOString().split('T')[0]
+  const shifted = new Date(Date.now() + TZ_OFFSET_MIN * 60_000)
+  const dayStr = shifted.toISOString().split('T')[0]
   const [y, m, d] = dayStr.split('-').map(Number)
-  const start = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0))
-  const end = new Date(Date.UTC(y, m - 1, d + 1, 0, 0, 0, 0))
-  return { start, end, dayStr }
+  const startMs = Date.UTC(y, m - 1, d, 0, 0, 0, 0) - TZ_OFFSET_MIN * 60_000
+  return { start: new Date(startMs), end: new Date(startMs + DAY_MS), dayStr }
 }
 
 function severityRank(s: Severity): number {
@@ -22,24 +44,43 @@ function severityRank(s: Severity): number {
   return 1
 }
 
+// Queue order: High severity pehle, phir queue_number. (Pehle 2 jagah copy-paste tha.)
+function byQueuePriority(a: unknown, b: unknown): number {
+  const x = a as { severity: Severity; queue_number?: number }
+  const y = b as { severity: Severity; queue_number?: number }
+  const ar = severityRank(x.severity)
+  const br = severityRank(y.severity)
+  if (br !== ar) return br - ar
+  return (x.queue_number || 0) - (y.queue_number || 0)
+}
+
 async function appendLog(
   operation: DbOp,
   table_name: string,
   record_id: string | null,
   details: string | null,
 ) {
-  const db = await getMongoDb()
-  await db.collection(C.dbLogs).insertOne({
-    _id: randomUUID(),
-    operation,
-    table_name,
-    record_id,
-    details,
-    created_at: new Date(),
-  })
+  // Log fail hone se main operation fail nahi hona chahiye (data pehle hi write ho chuka hota hai)
+  try {
+    const db = await getMongoDb()
+    await db.collection(C.dbLogs).insertOne({
+      _id: randomUUID(),
+      operation,
+      table_name,
+      record_id,
+      details,
+      created_at: new Date(),
+    })
+  } catch (err) {
+    console.error('[appendLog] failed:', err)
+  }
 }
 
-export async function seedIfEmpty(): Promise<void> {
+// ---------------------------------------------------------------------------
+// Seed
+// ---------------------------------------------------------------------------
+
+async function runSeed(): Promise<void> {
   const db = await getMongoDb()
   const deptCol = db.collection(C.departments)
   if ((await deptCol.estimatedDocumentCount()) > 0) return
@@ -54,17 +95,19 @@ export async function seedIfEmpty(): Promise<void> {
     'Dermatology',
   ] as const
 
+  // upsert by name: do requests ek saath seed karein to duplicates na bane
+  await Promise.all(
+    deptNames.map((name) =>
+      deptCol.updateOne(
+        { name },
+        { $setOnInsert: { _id: randomUUID(), name, description: null, created_at: new Date() } },
+        { upsert: true },
+      ),
+    ),
+  )
+  const deptDocs = await deptCol.find({ name: { $in: [...deptNames] } }).toArray()
   const deptIds: Record<string, string> = {}
-  for (const name of deptNames) {
-    const id = randomUUID()
-    deptIds[name] = id
-    await deptCol.insertOne({
-      _id: id,
-      name,
-      description: null,
-      created_at: new Date(),
-    })
-  }
+  for (const d of deptDocs) deptIds[String(d.name)] = String(d._id)
 
   const doctors: {
     name: string
@@ -81,21 +124,46 @@ export async function seedIfEmpty(): Promise<void> {
   ]
 
   const docCol = db.collection(C.doctors)
-  for (const dr of doctors) {
-    await docCol.insertOne({
-      _id: randomUUID(),
-      name: dr.name,
-      specialty: dr.specialty,
-      department_id: deptIds[dr.dept],
-      avatar_color: dr.color,
-      is_available: dr.available,
-      created_at: new Date(),
-    })
-  }
+  await Promise.all(
+    doctors.map((dr) =>
+      docCol.updateOne(
+        { name: dr.name },
+        {
+          $setOnInsert: {
+            _id: randomUUID(),
+            name: dr.name,
+            specialty: dr.specialty,
+            department_id: deptIds[dr.dept],
+            avatar_color: dr.color,
+            is_available: dr.available,
+            created_at: new Date(),
+          },
+        },
+        { upsert: true },
+      ),
+    ),
+  )
 
   await appendLog('INSERT', 'departments', null, 'Seeded default departments')
   await appendLog('INSERT', 'doctors', null, 'Seeded default doctors')
 }
+
+// Har function seedIfEmpty() call karta hai; ab DB check sirf ek baar hota hai (per process).
+let seedPromise: Promise<void> | null = null
+
+export function seedIfEmpty(): Promise<void> {
+  if (!seedPromise) {
+    seedPromise = runSeed().catch((err) => {
+      seedPromise = null // fail ho to next call retry kare
+      throw err
+    })
+  }
+  return seedPromise
+}
+
+// ---------------------------------------------------------------------------
+// Departments / Doctors
+// ---------------------------------------------------------------------------
 
 export async function listDepartments(): Promise<Department[]> {
   await seedIfEmpty()
@@ -145,13 +213,42 @@ export async function updateDoctorAvailability(id: string, is_available: boolean
   return res.matchedCount > 0
 }
 
+// ---------------------------------------------------------------------------
+// Patients
+// ---------------------------------------------------------------------------
+
+/**
+ * Pehle: countDocuments()+1  -> do patients ek saath aaye to same queue number mil jata tha.
+ * Ab: atomic counter ($inc). Number wahi sequence follow karta hai (aaj ka 1, 2, 3...).
+ * Agar aaj pehle se patients hain (purana data), to counter unki ginti se start hota hai.
+ */
 async function nextQueueNumber(): Promise<number> {
   const db = await getMongoDb()
-  const { start, end } = utcDayBounds()
-  const count = await db.collection(C.patients).countDocuments({
-    check_in_time: { $gte: start, $lt: end },
-  })
-  return count + 1
+  const { start, end, dayStr } = utcDayBounds()
+  const counters = db.collection(COUNTERS_COLLECTION)
+
+  // Driver v6 doc return karta hai, v5 { value } - dono handle
+  const bump = async (): Promise<{ seq: number } | null> => {
+    const res: any = await counters.findOneAndUpdate(
+      { _id: dayStr as any },
+      { $inc: { seq: 1 } },
+      { returnDocument: 'after' },
+    )
+    if (res && typeof res === 'object' && 'value' in res) return res.value
+    return res
+  }
+
+  let doc = await bump()
+  if (!doc) {
+    const base = await db.collection(C.patients).countDocuments({ check_in_time: { $gte: start, $lt: end } })
+    try {
+      await counters.insertOne({ _id: dayStr as any, seq: base })
+    } catch (err: any) {
+      if (err?.code !== 11000) throw err // 11000 = kisi aur request ne counter bana diya
+    }
+    doc = await bump()
+  }
+  return doc ? doc.seq : 1
 }
 
 export async function createPatient(input: {
@@ -187,7 +284,9 @@ export async function createPatient(input: {
   const db = await getMongoDb()
   await db.collection(C.patients).insertOne(doc)
   await appendLog('INSERT', 'patients', id, 'Patient check-in')
-  return getPatientById(id) as Promise<Patient>
+  const created = await getPatientById(id)
+  if (!created) throw new Error('Patient was created but could not be reloaded')
+  return created
 }
 
 export async function getPatientById(id: string): Promise<Patient | null> {
@@ -252,6 +351,19 @@ export async function updatePatient(
   return getPatientById(id)
 }
 
+// ---------------------------------------------------------------------------
+// Doctor dashboard
+// ---------------------------------------------------------------------------
+
+type DoctorRow = {
+  id: string
+  name: string
+  specialty: string
+  department_id: string
+  avatar_color: string
+  is_available: boolean
+}
+
 export async function listDoctorDashboard(): Promise<{
   patients: Patient[]
   doctors: Doctor[]
@@ -266,39 +378,35 @@ export async function listDoctorDashboard(): Promise<{
   const db = await getMongoDb()
   const { start, end } = utcDayBounds()
 
-  const [queuePatients, totalToday, completedToday, waitingNow, inProgress, doctors] = await Promise.all([
-    db
-      .collection(C.patients)
-      .find({ status: { $in: ['waiting', 'in_progress'] } })
-      .toArray(),
-    db.collection(C.patients).countDocuments({ check_in_time: { $gte: start, $lt: end } }),
-    db.collection(C.patients).countDocuments({
-      check_in_time: { $gte: start, $lt: end },
-      status: 'completed',
-    }),
-    db.collection(C.patients).countDocuments({ status: 'waiting' }),
-    db.collection(C.patients).countDocuments({ status: 'in_progress' }),
-    db
-      .collection(C.doctors)
-      .find({ is_available: true })
-      .toArray(),
-  ])
+  // Doctors aur departments pehle alag-alag 2 baar / sequentially fetch hote the; ab ek hi baar, parallel
+  const [queuePatients, totalToday, completedToday, waitingNow, inProgress, allDoctors, deptRows] =
+    await Promise.all([
+      db
+        .collection(C.patients)
+        .find({ status: { $in: ['waiting', 'in_progress'] } })
+        .toArray(),
+      db.collection(C.patients).countDocuments({ check_in_time: { $gte: start, $lt: end } }),
+      db.collection(C.patients).countDocuments({
+        check_in_time: { $gte: start, $lt: end },
+        status: 'completed',
+      }),
+      db.collection(C.patients).countDocuments({ status: 'waiting' }),
+      db.collection(C.patients).countDocuments({ status: 'in_progress' }),
+      db.collection(C.doctors).find({}).toArray(),
+      db.collection(C.departments).find({}).toArray(),
+    ])
 
-  const deptRows = await db.collection(C.departments).find({}).toArray()
   const deptMap = new Map(deptRows.map((r) => [String(r._id), stripId(r as { _id: string; name: string; description: string | null })]))
 
-  const docMap = new Map<string, ReturnType<typeof stripId>>()
-  for (const dr of await db.collection(C.doctors).find({}).toArray()) {
+  const docMap = new Map<string, DoctorRow>()
+  for (const dr of allDoctors) {
     const s = stripId(dr as { _id: string; name: string; specialty: string; department_id: string; avatar_color: string; is_available: boolean })
     docMap.set(s.id, s)
   }
 
-  const sorted = [...queuePatients].sort((a, b) => {
-    const ar = severityRank((a as { severity: Severity }).severity)
-    const br = severityRank((b as { severity: Severity }).severity)
-    if (br !== ar) return br - ar
-    return ((a as { queue_number: number }).queue_number || 0) - ((b as { queue_number: number }).queue_number || 0)
-  })
+  const availableDoctors = allDoctors.filter((d) => (d as { is_available?: boolean }).is_available === true)
+
+  const sorted = [...queuePatients].sort(byQueuePriority)
 
   const patients: Patient[] = sorted.map((raw) => {
     const p = stripId(raw as Record<string, unknown> & { _id: string })
@@ -321,7 +429,7 @@ export async function listDoctorDashboard(): Promise<{
     return toApiJson({ ...p, department, doctor }) as Patient
   })
 
-  const doctorList: Doctor[] = doctors.map((raw) => {
+  const doctorList: Doctor[] = availableDoctors.map((raw) => {
     const d = stripId(raw as { _id: string; department_id: string; name: string; specialty: string; avatar_color: string; is_available: boolean })
     const dept = deptMap.get(d.department_id)
     return toApiJson({
@@ -361,12 +469,7 @@ export async function listQueueSlice(departmentId: string): Promise<
     })
     .toArray()
 
-  const sorted = [...rows].sort((a, b) => {
-    const ar = severityRank((a as { severity: Severity }).severity)
-    const br = severityRank((b as { severity: Severity }).severity)
-    if (br !== ar) return br - ar
-    return ((a as { queue_number: number }).queue_number || 0) - ((b as { queue_number: number }).queue_number || 0)
-  })
+  const sorted = [...rows].sort(byQueuePriority)
 
   return sorted.map((raw) => {
     const p = stripId(raw as Record<string, unknown> & { _id: string })
@@ -381,6 +484,10 @@ export async function listQueueSlice(departmentId: string): Promise<
   })
 }
 
+// ---------------------------------------------------------------------------
+// Visit history
+// ---------------------------------------------------------------------------
+
 export async function createVisitHistory(input: {
   patient_id: string
   doctor_id: string
@@ -390,13 +497,19 @@ export async function createVisitHistory(input: {
   notes: string | null
   prescriptions?: string[] | null
 }): Promise<VisitHistory> {
+  // Invalid date pehle silently "Invalid Date" ban kar DB me chali jati thi
+  const visitDate = new Date(input.visit_date)
+  if (Number.isNaN(visitDate.getTime())) {
+    throw new Error('Invalid visit_date')
+  }
+
   const id = randomUUID()
   const doc = {
     _id: id,
     patient_id: input.patient_id,
     doctor_id: input.doctor_id,
     department_id: input.department_id,
-    visit_date: new Date(input.visit_date),
+    visit_date: visitDate,
     diagnosis: input.diagnosis,
     prescriptions: input.prescriptions ?? null,
     notes: input.notes,
@@ -405,12 +518,18 @@ export async function createVisitHistory(input: {
   const db = await getMongoDb()
   await db.collection(C.visitHistory).insertOne(doc)
   await appendLog('INSERT', 'visit_history', id, 'Visit completed')
-  const visits = await getVisitsForPatient(input.patient_id)
-  const created = visits.find((v) => v.id === id)
-  if (!created) {
-    throw new Error('Visit record could not be reloaded')
-  }
-  return created
+
+  // Pehle patient ki saari visits + saare doctors/departments reload hote the, sirf ek record ke liye.
+  const [doctor, department] = await Promise.all([
+    getDoctorById(input.doctor_id),
+    getDepartmentById(input.department_id),
+  ])
+  const v = stripId(doc as Record<string, unknown> & { _id: string })
+  return toApiJson({
+    ...v,
+    doctor: doctor ?? undefined,
+    department: department ?? undefined,
+  }) as VisitHistory
 }
 
 export async function getVisitsForPatient(patientId: string): Promise<VisitHistory[]> {
@@ -447,8 +566,12 @@ export async function findLatestPatientByEmail(email: string): Promise<Patient |
   return getPatientById(String(raw[0]._id))
 }
 
+// ---------------------------------------------------------------------------
+// Admin
+// ---------------------------------------------------------------------------
+
 export async function adminDailyRecords(): Promise<{
-  departmentStats: import('@/lib/types').DepartmentStats[]
+  departmentStats: DepartmentStats[]
   patients: Patient[]
   metrics: { totalPatients: number; waiting: number; inProgress: number; completed: number }
 }> {
@@ -494,7 +617,7 @@ export async function adminDailyRecords(): Promise<{
 
 export async function adminDoctorAvailability(): Promise<{
   doctors: Doctor[]
-  doctorStats: import('@/lib/types').DoctorStats[]
+  doctorStats: DoctorStats[]
   metrics: { availableCount: number; unavailableCount: number; totalSeen: number; totalQueue: number }
 }> {
   await seedIfEmpty()
@@ -532,14 +655,16 @@ export async function adminDoctorAvailability(): Promise<{
 }
 
 export async function adminDbLogs(filter: string): Promise<{
-  logs: import('@/lib/types').DbLog[]
+  logs: DbLog[]
   counts: { insert: number; update: number; select: number; alert: number }
   stats: { storageUsed: string; storageFree: string; activeSessions: number; queryCount: number }
 }> {
   const db = await getMongoDb()
   const col = db.collection(C.dbLogs)
-  const q: Filter<{ operation: string }> =
-    filter === 'all' ? {} : { operation: filter as DbOp }
+
+  // 'insert' / 'Insert' bhi chale; unknown value ko 'all' maana (pehle koi row nahi aati thi)
+  const op = String(filter ?? 'all').toUpperCase() as DbOp
+  const q: Filter<{ operation: string }> = DB_OPS.includes(op) ? { operation: op } : {}
 
   const [logs, insert, update, select, alert] = await Promise.all([
     col.find(q).sort({ created_at: -1 }).limit(100).toArray(),
